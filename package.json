@@ -1,6 +1,6 @@
 {
   "name": "@riotprompt/riotplan-commands-plan",
-  "version": "0.0.1",
+  "version": "0.0.2-dev.0",
   "description": "Plan management commands for RiotPlan CLI",
   "type": "module",
   "main": "./dist/index.js",
