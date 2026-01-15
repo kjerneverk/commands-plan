@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { Command } from 'commander';
-import { registerPlanCommands, initCommand, validateCommand, archiveCommand } from '../src/index';
+import { registerPlanCommands, initCommand, validateCommand, archiveCommand, templateCommand, templateListCommand, templateShowCommand, templateUseCommand } from '../src/index';
 
 // Mock chalk to avoid color codes in tests
 vi.mock('chalk', () => ({
@@ -10,6 +10,9 @@ vi.mock('chalk', () => ({
         yellow: (s: string) => s,
         blue: (s: string) => s,
         dim: (s: string) => s,
+        bold: (s: string) => s,
+        cyan: (s: string) => s,
+        white: (s: string) => s,
     }
 }));
 
@@ -32,6 +35,17 @@ vi.mock('@riotprompt/riotplan', () => ({
     validatePlan: (...args: unknown[]) => mockValidatePlan(...args),
     loadPlan: (...args: unknown[]) => mockLoadPlan(...args),
     generateStatus: (...args: unknown[]) => mockGenerateStatus(...args),
+}));
+
+// Mock the templates module
+const mockListTemplates = vi.fn();
+const mockGetTemplate = vi.fn();
+const mockApplyTemplate = vi.fn();
+
+vi.mock('@riotprompt/riotplan-templates', () => ({
+    listTemplates: () => mockListTemplates(),
+    getTemplate: (...args: unknown[]) => mockGetTemplate(...args),
+    applyTemplate: (...args: unknown[]) => mockApplyTemplate(...args),
 }));
 
 describe('commands-plan', () => {
@@ -247,6 +261,208 @@ describe('commands-plan', () => {
             await expect(cmd.parseAsync(['node', 'test']))
                 .rejects.toThrow('process.exit called');
             expect(consoleErrorSpy).toHaveBeenCalledWith(expect.stringContaining('Archive failed'));
+        });
+    });
+
+    describe('templateCommand', () => {
+        beforeEach(() => {
+            mockListTemplates.mockReturnValue([
+                {
+                    id: 'basic',
+                    name: 'Basic Plan',
+                    description: 'A simple plan template',
+                    category: 'general',
+                    tags: ['basic'],
+                    steps: [{ title: 'Step 1', description: 'First step' }],
+                },
+                {
+                    id: 'feature',
+                    name: 'Feature Development',
+                    description: 'For developing features',
+                    category: 'development',
+                    tags: ['feature', 'development'],
+                    steps: [
+                        { title: 'Design', description: 'Design step' },
+                        { title: 'Implement', description: 'Implement step' },
+                    ],
+                    phases: [{ name: 'Phase 1', description: 'First phase', steps: [0, 1] }],
+                },
+            ]);
+            mockGetTemplate.mockImplementation((id: string) => {
+                const templates = mockListTemplates();
+                return templates.find((t: { id: string }) => t.id === id);
+            });
+            mockApplyTemplate.mockResolvedValue({
+                success: true,
+                path: '/test/my-plan',
+                template: { id: 'basic', name: 'Basic Plan' },
+            });
+        });
+
+        it('should create template command group', () => {
+            const cmd = templateCommand();
+            
+            expect(cmd.name()).toBe('template');
+            expect(cmd.description()).toBe('Manage plan templates');
+        });
+
+        it('should register subcommands', () => {
+            const cmd = templateCommand();
+            const subcommands = cmd.commands.map(c => c.name());
+            
+            expect(subcommands).toContain('list');
+            expect(subcommands).toContain('show');
+            expect(subcommands).toContain('use');
+        });
+    });
+
+    describe('templateListCommand', () => {
+        beforeEach(() => {
+            mockListTemplates.mockReturnValue([
+                {
+                    id: 'basic',
+                    name: 'Basic Plan',
+                    description: 'A simple plan',
+                    category: 'general',
+                    tags: ['basic'],
+                    steps: [{ title: 'Step 1', description: 'First step' }],
+                },
+            ]);
+        });
+
+        it('should list all templates', async () => {
+            const cmd = templateListCommand();
+            await cmd.parseAsync(['node', 'test']);
+            
+            expect(mockListTemplates).toHaveBeenCalled();
+            expect(consoleSpy).toHaveBeenCalledWith(expect.stringContaining('basic'));
+            expect(consoleSpy).toHaveBeenCalledWith(expect.stringContaining('Basic Plan'));
+        });
+
+        it('should show message when no templates found', async () => {
+            mockListTemplates.mockReturnValue([]);
+            const cmd = templateListCommand();
+            await cmd.parseAsync(['node', 'test']);
+            
+            expect(consoleSpy).toHaveBeenCalledWith(expect.stringContaining('No templates found'));
+        });
+
+        it('should filter by category', async () => {
+            mockListTemplates.mockReturnValue([
+                { id: 'basic', name: 'Basic', category: 'general', description: 'Test', tags: [], steps: [] },
+                { id: 'feature', name: 'Feature', category: 'development', description: 'Test', tags: [], steps: [] },
+            ]);
+            const cmd = templateListCommand();
+            await cmd.parseAsync(['node', 'test', '--category', 'general']);
+            
+            // Should only show basic, not feature
+            expect(consoleSpy).toHaveBeenCalledWith(expect.stringContaining('basic'));
+        });
+    });
+
+    describe('templateShowCommand', () => {
+        beforeEach(() => {
+            mockGetTemplate.mockImplementation((id: string) => {
+                if (id === 'basic') {
+                    return {
+                        id: 'basic',
+                        name: 'Basic Plan',
+                        description: 'A simple plan',
+                        category: 'general',
+                        tags: ['basic', 'simple'],
+                        steps: [{ title: 'Step 1', description: 'First step' }],
+                    };
+                }
+                if (id === 'feature') {
+                    return {
+                        id: 'feature',
+                        name: 'Feature Plan',
+                        description: 'For features',
+                        category: 'development',
+                        tags: ['feature'],
+                        steps: [{ title: 'Design', description: 'Design it' }],
+                        phases: [{ name: 'Phase 1', description: 'First phase', steps: [0] }],
+                    };
+                }
+                return undefined;
+            });
+        });
+
+        it('should show template details', async () => {
+            const cmd = templateShowCommand();
+            await cmd.parseAsync(['node', 'test', 'basic']);
+            
+            expect(mockGetTemplate).toHaveBeenCalledWith('basic');
+            expect(consoleSpy).toHaveBeenCalledWith(expect.stringContaining('Basic Plan'));
+            expect(consoleSpy).toHaveBeenCalledWith(expect.stringContaining('A simple plan'));
+        });
+
+        it('should show phases when defined', async () => {
+            const cmd = templateShowCommand();
+            await cmd.parseAsync(['node', 'test', 'feature']);
+            
+            expect(consoleSpy).toHaveBeenCalledWith(expect.stringContaining('Phase 1'));
+        });
+
+        it('should error for unknown template', async () => {
+            mockGetTemplate.mockReturnValue(undefined);
+            const cmd = templateShowCommand();
+            
+            await expect(cmd.parseAsync(['node', 'test', 'unknown']))
+                .rejects.toThrow('process.exit called');
+            expect(consoleErrorSpy).toHaveBeenCalledWith(expect.stringContaining('Template not found'));
+        });
+    });
+
+    describe('templateUseCommand', () => {
+        beforeEach(() => {
+            mockApplyTemplate.mockResolvedValue({
+                success: true,
+                path: '/test/my-plan',
+                template: { id: 'basic', name: 'Basic Plan' },
+            });
+        });
+
+        it('should apply template to create plan', async () => {
+            const cmd = templateUseCommand();
+            await cmd.parseAsync(['node', 'test', 'basic', 'my-plan']);
+            
+            expect(mockApplyTemplate).toHaveBeenCalledWith(expect.objectContaining({
+                templateId: 'basic',
+                code: 'my-plan',
+                name: 'My Plan',
+            }));
+            expect(consoleSpy).toHaveBeenCalledWith(expect.stringContaining('Created plan from template'));
+        });
+
+        it('should use custom description', async () => {
+            const cmd = templateUseCommand();
+            await cmd.parseAsync(['node', 'test', 'basic', 'my-plan', '-d', 'Custom desc']);
+            
+            expect(mockApplyTemplate).toHaveBeenCalledWith(expect.objectContaining({
+                description: 'Custom desc',
+            }));
+        });
+
+        it('should handle template errors', async () => {
+            mockApplyTemplate.mockResolvedValue({
+                success: false,
+                error: 'Template not found',
+            });
+            const cmd = templateUseCommand();
+            
+            await expect(cmd.parseAsync(['node', 'test', 'unknown', 'my-plan']))
+                .rejects.toThrow('process.exit called');
+            expect(consoleErrorSpy).toHaveBeenCalledWith(expect.stringContaining('Template not found'));
+        });
+
+        it('should handle unexpected errors', async () => {
+            mockApplyTemplate.mockRejectedValue(new Error('Unexpected error'));
+            const cmd = templateUseCommand();
+            
+            await expect(cmd.parseAsync(['node', 'test', 'basic', 'my-plan']))
+                .rejects.toThrow('process.exit called');
+            expect(consoleErrorSpy).toHaveBeenCalledWith(expect.stringContaining('Failed to create plan'));
         });
     });
 });
